@@ -788,7 +788,9 @@ export class AnalyticsService {
     }
 
     if (filters.businessArea && filters.businessArea !== 'All') {
-      filtered = filtered.filter(row => row.Business === filters.businessArea);
+      // Use the same business area mapping as reportsSumifs
+      const mappedBusinessAreas = this.mapBusinessArea(filters.businessArea);
+      filtered = filtered.filter(row => mappedBusinessAreas.includes(row.Business));
     }
 
     if (filters.brand && filters.brand !== 'All') {
@@ -2703,11 +2705,16 @@ export class AnalyticsService {
     });
     console.log(`🔍 Cases LY result: ${casesLY}`);
 
-    // Formula 3: Cases LY Var = Current Year - Last Year
-    const casesLYVar = casesYTD - casesLY;
+    // Formula 3: Cases LY Var = Last Year - Current Year (Fixed)
+    const casesLYVar = casesLY - casesYTD;
 
-    // Formula 4: Cases LY Var % = IFERROR(Var/ABS(Last Year),0)
-    const casesLYVarPercent = this.reportsIferror(casesLYVar / Math.abs(casesLY), 0) * 100;
+    // Data quality validation for Cases
+    if (Math.abs(casesLYVar) > Math.max(casesYTD, casesLY) * 1.5) {
+      console.error(`❌ IMPOSSIBLE Cases LY Var: YTD=${casesYTD}, LY=${casesLY}, LY Var=${casesLYVar}`);
+    }
+
+    // Formula 4: Cases LY Var % = IFERROR(Var/Last Year,0) - Fixed to match frontend
+    const casesLYVarPercent = this.reportsIferror(casesLYVar / casesLY, 0) * 100;
 
     // Formula 5: gSales YTD = SUMIFS for current year
     const gSalesYTDRaw = this.reportsSumifs(data, 'gSales', {
@@ -2737,11 +2744,16 @@ export class AnalyticsService {
     const gSalesLY = gSalesLYRaw / 1000;
     console.log(`🔍 ${rowName} gSales LY: ${gSalesLYRaw} / 1000 = ${gSalesLY}`);
 
-    // Formula 7: gSales LY Var = Current Year - Last Year
-    const gSalesLYVar = gSalesYTD - gSalesLY;
+    // Formula 7: gSales LY Var = Last Year - Current Year (Fixed)
+    const gSalesLYVar = gSalesLY - gSalesYTD;
 
-    // Formula 8: gSales LY Var % = IFERROR(Var/ABS(Last Year),0)
-    const gSalesLYVarPercent = this.reportsIferror(gSalesLYVar / Math.abs(gSalesLY), 0) * 100;
+    // Data quality validation for gSales
+    if (Math.abs(gSalesLYVar) > Math.max(gSalesYTD, gSalesLY) * 1.5) {
+      console.error(`❌ IMPOSSIBLE gSales LY Var: YTD=${gSalesYTD}, LY=${gSalesLY}, LY Var=${gSalesLYVar}`);
+    }
+
+    // Formula 8: gSales LY Var % = IFERROR(Var/Last Year,0) - Fixed to match frontend
+    const gSalesLYVarPercent = this.reportsIferror(gSalesLYVar / gSalesLY, 0) * 100;
 
     // Formula 9: fGP YTD = SUMIFS for current year
     const fGPYTD = this.reportsSumifs(data, 'fGP', {
@@ -2769,8 +2781,13 @@ export class AnalyticsService {
 
     const fGPLYVar = fGPYTD - fGPLY;
 
-    // Formula 11: fGP LY Var % = IFERROR(Var/ABS(Last Year),0)
-    const fGPLYVarPercent = this.reportsIferror(fGPLYVar / Math.abs(fGPLY), 0) * 100;
+    // Data quality validation for fGP
+    if (Math.abs(fGPLYVar) > Math.max(fGPYTD, fGPLY) * 1.5) {
+      console.error(`❌ IMPOSSIBLE fGP LY Var: YTD=${fGPYTD}, LY=${fGPLY}, LY Var=${fGPLYVar}`);
+    }
+
+    // Formula 11: fGP LY Var % = IFERROR(Var/Last Year,0) - Fixed to match frontend
+    const fGPLYVarPercent = this.reportsIferror(fGPLYVar / fGPLY, 0) * 100;
 
     // Formula 12: fGP % YTD = IFERROR(fGP YTD / gSales YTD, 0)
     const fGPPercentYTD = this.reportsIferror(fGPYTD / gSalesYTD, 0) * 100;
@@ -2782,8 +2799,8 @@ export class AnalyticsService {
     // Formula 14: fGP FY24 = Use last year fGP for comparison
     const fGPFY24 = fGPLY; // Use last year fGP
 
-    // Formula 15: fGP FY24 CY v LY % = IFERROR(Current/ABS(Last Year),0)
-    const fGPFY24CYVLy = this.reportsIferror(fGPYTD / Math.abs(fGPFY24), 0) * 100;
+    // Formula 15: fGP FY24 CY v LY % = IFERROR(Current/Last Year,0) - Fixed to match frontend
+    const fGPFY24CYVLy = this.reportsIferror(fGPYTD / fGPFY24, 0) * 100;
 
     return {
       cases: {
@@ -2822,7 +2839,7 @@ export class AnalyticsService {
     const businessAreaMapping: { [key: string]: string[] } = {
       'Food': ['Food'], // Map Food to only Food
       'Household': ['Household & Beauty'], // Map Household to Household & Beauty
-      'Brillo & KMPL': ['Brillo & KMPL', 'Brillo', 'KMPL'],
+      'Brillo & KMPL': ['Brillo, Goddards & KMPL'], // Use single mapping to match frontend
       'Kinetica': ['Kinetica']
     };
     
@@ -2851,9 +2868,37 @@ export class AnalyticsService {
     console.log(`Criteria:`, criteria);
     console.log(`Data length: ${data.length}`);
     
+    // Debug: Show sample data for this criteria
+    const sampleData = data.slice(0, 5).map(row => ({
+      Year: row.Year,
+      'Month Name': row['Month Name'],
+      Business: row.Business,
+      Channel: row.Channel,
+      [sumColumn]: row[sumColumn]
+    }));
+    console.log(`Sample data:`, sampleData);
+    
     // Debug: Check what years are available in the data
     const availableYears = [...new Set(data.map(row => typeof row.Year === 'string' ? parseInt(row.Year) : row.Year))].sort();
     console.log(`Available years in data:`, availableYears);
+    
+    // Debug: Check what channels are available in the data
+    const availableChannels = [...new Set(data.map(row => row.Channel))].sort();
+    console.log(`Available channels in data:`, availableChannels);
+    
+    // Debug: Check if the requested channel exists
+    if (criteria.channel !== undefined && criteria.channel !== 'All') {
+      const hasRequestedChannel = availableChannels.includes(criteria.channel);
+      console.log(`Requested channel "${criteria.channel}" exists:`, hasRequestedChannel);
+      if (!hasRequestedChannel) {
+        console.log(`❌ Channel "${criteria.channel}" not found! Available channels:`, availableChannels);
+        return 0;
+      }
+    }
+    
+    // Debug: Check what business areas are available in the data
+    const availableBusinessAreas = [...new Set(data.map(row => row.Business))].sort();
+    console.log(`Available business areas in data:`, availableBusinessAreas);
     
     // Debug: Check if the requested year exists
     if (criteria.year !== undefined) {
@@ -2865,24 +2910,57 @@ export class AnalyticsService {
       }
     }
     
-    let matchCount = 0;
-    const result = data.reduce((sum, row) => {
-      // Check all criteria
-      if (criteria.year !== undefined && (typeof row.Year === 'string' ? parseInt(row.Year) : row.Year) !== criteria.year) return sum;
-      if (criteria.month !== undefined && row['Month Name'] !== criteria.month) {
-        // Only log first few mismatches to avoid spam
-        if (matchCount < 3) {
-          console.log(`❌ Month mismatch: CSV has "${row['Month Name']}", looking for "${criteria.month}"`);
-        }
-        return sum;
+    // Pre-filter data to avoid processing irrelevant rows
+    const preFilteredData = data.filter(row => {
+      // Year filter
+      if (criteria.year !== undefined) {
+        const rowYear = typeof row.Year === 'string' ? parseInt(row.Year) : row.Year;
+        if (rowYear !== criteria.year) return false;
       }
       
-      // Business area check with mapping
+      // Channel filter - CRITICAL
+      if (criteria.channel !== undefined && criteria.channel !== 'All') {
+        if (row.Channel !== criteria.channel) return false;
+      }
+      
+      // Business area filter
       if (criteria.businessArea !== undefined && criteria.businessArea !== 'All') {
         const mappedBusinessAreas = this.mapBusinessArea(criteria.businessArea);
-        if (!mappedBusinessAreas.includes(row.Business)) return sum;
+        if (!mappedBusinessAreas.includes(row.Business)) return false;
       }
-      if (criteria.channel !== undefined && criteria.channel !== 'All' && row.Channel !== criteria.channel) return sum;
+      
+      return true;
+    });
+    
+    // CRITICAL: Remove duplicates based on unique key (optimized)
+    const seen = new Set();
+    const uniqueData = preFilteredData.filter(row => {
+      const key = `${row.Year}-${row['Month Name']}-${row.Business}-${row.Channel}-${row.Customer}-${row.Brand}-${row.Category}`;
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+    
+    console.log(`🔍 After deduplication: ${uniqueData.length} rows (from ${preFilteredData.length} pre-filtered)`);
+    
+    // Performance check
+    if (uniqueData.length === 0) {
+      console.warn(`⚠️ NO DATA: After filtering and deduplication, no data remains`);
+      return 0;
+    }
+    
+    // CRITICAL: If pre-filtering didn't work, log warning but continue processing
+    if (preFilteredData.length > 1000) {
+      console.warn(`⚠️ LARGE DATASET: ${preFilteredData.length} rows after pre-filtering`);
+      console.warn(`⚠️ This may indicate data duplication, but continuing with processing...`);
+    }
+    
+    let matchCount = 0;
+    const result = uniqueData.reduce((sum, row) => {
+      // Additional filters (month, customer, brand, category, subcategory)
+      if (criteria.month !== undefined && row['Month Name'] !== criteria.month) return sum;
       if (criteria.customer !== undefined && criteria.customer !== 'All' && row.Customer !== criteria.customer) return sum;
       if (criteria.brand !== undefined && criteria.brand !== 'All' && row.Brand !== criteria.brand) return sum;
       if (criteria.category !== undefined && criteria.category !== 'All' && row.Category !== criteria.category) return sum;
@@ -2902,14 +2980,15 @@ export class AnalyticsService {
         numericValue = parseFloat(cleanValue) || 0;
       }
       
-      if (matchCount <= 3) { // Log first 3 matches for debugging
+      if (matchCount <= 5) { // Log first 5 matches for debugging
         console.log(`Match ${matchCount}:`, {
           Year: row.Year,
           'Month Name': row['Month Name'],
           Business: row.Business,
           Channel: row.Channel,
           [sumColumn]: value,
-          numericValue: numericValue
+          numericValue: numericValue,
+          RunningTotal: sum + numericValue
         });
       }
       return sum + numericValue;
@@ -2918,6 +2997,17 @@ export class AnalyticsService {
     console.log(`Total matches: ${matchCount}`);
     console.log(`SUMIFS result: ${result}`);
     console.log(`SUMIFS Debug - Final result for ${sumColumn}: ${result}`);
+    
+    // Data quality validation
+    if (result > 1000000) {
+      console.warn(`⚠️ SUSPICIOUSLY LARGE VALUE: ${sumColumn} = ${result} (${matchCount} matches)`);
+    }
+    
+    // Check for data duplication
+    if (matchCount > 1000) {
+      console.error(`❌ POTENTIAL DATA DUPLICATION: ${matchCount} matches for ${sumColumn} with criteria:`, criteria);
+    }
+    
     return result;
   }
 
@@ -2978,10 +3068,10 @@ export class AnalyticsService {
     });
 
     // Calculate percentages for total
-    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / Math.abs(total.cases.ly), 0) * 100;
-    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / Math.abs(total.gSales.ly), 0) * 100;
+    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / total.cases.ly, 0) * 100;
+    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / total.gSales.ly, 0) * 100;
     // For fGP, use the calculated LY value
-    total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / Math.abs(total.fGP.ly), 0) * 100;
+    total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / total.fGP.ly, 0) * 100;
     total.fGPPercent.ytd = this.reportsIferror(total.fGP.ytd / total.gSales.ytd, 0) * 100;
     total.fGPFY24.cyVLy = this.reportsIferror(total.fGP.ytd / Math.abs(total.fGPFY24.ytd), 0) * 100;
 
@@ -3034,8 +3124,8 @@ export class AnalyticsService {
     };
 
     // Calculate percentages
-    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / Math.abs(total.cases.ly), 0) * 100;
-    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / Math.abs(total.gSales.ly), 0) * 100;
+    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / total.cases.ly, 0) * 100;
+    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / total.gSales.ly, 0) * 100;
     // For fGP, we need to calculate LY from YTD - LYVar
     const fGPLY = total.fGP.ytd - total.fGP.lyVar;
     total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / Math.abs(fGPLY), 0) * 100;
@@ -3101,8 +3191,8 @@ export class AnalyticsService {
     });
 
     // Calculate percentages
-    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / Math.abs(total.cases.ly), 0) * 100;
-    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / Math.abs(total.gSales.ly), 0) * 100;
+    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / total.cases.ly, 0) * 100;
+    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / total.gSales.ly, 0) * 100;
     // For fGP, we need to calculate LY from YTD - LYVar
     const fGPLY = total.fGP.ytd - total.fGP.lyVar;
     total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / Math.abs(fGPLY), 0) * 100;
@@ -3573,13 +3663,13 @@ export class AnalyticsService {
     for (const monthData of monthlyResults) {
       // Calculate variances
       monthData.cases.lyVar = monthData.cases.ytd - monthData.cases.ly;
-      monthData.cases.lyVarPercent = this.reportsIferror(monthData.cases.lyVar / Math.abs(monthData.cases.ly), 0) * 100;
+      monthData.cases.lyVarPercent = this.reportsIferror(monthData.cases.lyVar / monthData.cases.ly, 0) * 100;
       
       monthData.gSales.lyVar = monthData.gSales.ytd - monthData.gSales.ly;
-      monthData.gSales.lyVarPercent = this.reportsIferror(monthData.gSales.lyVar / Math.abs(monthData.gSales.ly), 0) * 100;
+      monthData.gSales.lyVarPercent = this.reportsIferror(monthData.gSales.lyVar / monthData.gSales.ly, 0) * 100;
       
       monthData.fGP.lyVar = monthData.fGP.ytd - monthData.fGP.ly;
-      monthData.fGP.lyVarPercent = this.reportsIferror(monthData.fGP.lyVar / Math.abs(monthData.fGP.ly), 0) * 100;
+      monthData.fGP.lyVarPercent = this.reportsIferror(monthData.fGP.lyVar / monthData.fGP.ly, 0) * 100;
 
       // Calculate fGP percentages
       monthData.fGPPercent.ytd = this.reportsIferror(monthData.fGP.ytd / monthData.gSales.ytd, 0) * 100;
@@ -3762,13 +3852,13 @@ export class AnalyticsService {
 
     // Calculate variances
     total.cases.lyVar = total.cases.ytd - total.cases.ly;
-    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / Math.abs(total.cases.ly), 0) * 100;
+    total.cases.lyVarPercent = this.reportsIferror(total.cases.lyVar / total.cases.ly, 0) * 100;
     
     total.gSales.lyVar = total.gSales.ytd - total.gSales.ly;
-    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / Math.abs(total.gSales.ly), 0) * 100;
+    total.gSales.lyVarPercent = this.reportsIferror(total.gSales.lyVar / total.gSales.ly, 0) * 100;
     
     total.fGP.lyVar = total.fGP.ytd - total.fGP.ly;
-    total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / Math.abs(total.fGP.ly), 0) * 100;
+    total.fGP.lyVarPercent = this.reportsIferror(total.fGP.lyVar / total.fGP.ly, 0) * 100;
 
     // Calculate fGP percentages
     total.fGPPercent.ytd = this.reportsIferror(total.fGP.ytd / total.gSales.ytd, 0) * 100;
@@ -4768,13 +4858,13 @@ export class AnalyticsService {
 
     // Calculate percentages for totals
     totals.cases.lyVarPercent = totals.cases.lyVar !== 0 && (totals.cases.ytd - totals.cases.lyVar) !== 0 
-      ? (totals.cases.lyVar / Math.abs(totals.cases.ytd - totals.cases.lyVar)) * 100 : 0;
+      ? (totals.cases.lyVar / totals.cases.ytd - totals.cases.lyVar) * 100 : 0;
     
     totals.gSales.lyVarPercent = totals.gSales.lyVar !== 0 && (totals.gSales.ytd - totals.gSales.lyVar) !== 0 
-      ? (totals.gSales.lyVar / Math.abs(totals.gSales.ytd - totals.gSales.lyVar)) * 100 : 0;
+      ? (totals.gSales.lyVar / totals.gSales.ytd - totals.gSales.lyVar) * 100 : 0;
     
     totals.fGP.lyVarPercent = totals.fGP.lyVar !== 0 && (totals.fGP.ytd - totals.fGP.lyVar) !== 0 
-      ? (totals.fGP.lyVar / Math.abs(totals.fGP.ytd - totals.fGP.lyVar)) * 100 : 0;
+      ? (totals.fGP.lyVar / totals.fGP.ytd - totals.fGP.lyVar) * 100 : 0;
     
     totals.fGPPercent.ytd = totals.gSales.ytd !== 0 ? (totals.fGP.ytd / totals.gSales.ytd) * 100 : 0;
     
